@@ -1,125 +1,153 @@
 # backend/scrapers/bdjobs.py
 
-import requests
-import re
 import time
-from bs4 import BeautifulSoup
-from urllib.parse import urljoin
+import random
 from datetime import datetime
+
+# curl_cffi mimics Chrome's TLS fingerprint — needed for some GCS endpoints
+# and any future BDJobs API calls. Fall back to requests if not installed.
+try:
+    from curl_cffi import requests
+except ImportError:
+    import requests  # graceful fallback
+
 from scrapers import register_scraper
 
 
 @register_scraper('bdjobs', display_name='BD Jobs')
 class BDJobsScraper:
 
+    # The static JSON file the BDJobs homepage loads to render tenders.
+    # This is a public Google Cloud Storage object — no auth needed.
+    TENDER_JSON_URL = (
+            "https://storage.googleapis.com/"
+            "bdjobs-home-static/Tender_V1.json"
+            )
+
     def __init__(self):
-        self.url = "https://bdjobs.com/h/"
         self.headers = {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0.0.0 Safari/537.36"
+                    ),
+                "Accept": "application/json, */*",
                 "Accept-Language": "en-US,en;q=0.9",
+                "Referer": "https://bdjobs.com/h/",
                 }
 
-    def get_deadline(self, tender_url):
-        """Visit tender page and extract deadline"""
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _fix_url(url):
+        """Turn protocol-relative URLs (//foo) into https://foo."""
+        if not url:
+            return ""
+        if url.startswith("//"):
+            return "https:" + url
+        return url
+
+    @staticmethod
+    def _normalize_deadline(raw):
+        """
+        BDJobs gives ISO strings like '2026-09-30T00:00:00'.
+        Return 'YYYY-MM-DD' for consistency with the rest of the project.
+        """
+        if not raw:
+            return None
         try:
-            resp = requests.get(tender_url, headers=self.headers, timeout=30)
-            resp.raise_for_status()
+            return datetime.fromisoformat(raw).strftime("%Y-%m-%d")
+        except (ValueError, TypeError):
+            return raw  # return as-is if parsing fails
 
-            soup = BeautifulSoup(resp.text, "html.parser")
+    @staticmethod
+    def _normalize_posted(raw):
+        if not raw:
+            return datetime.now().strftime("%Y-%m-%d")
+        try:
+            return datetime.fromisoformat(raw).strftime("%Y-%m-%d")
+        except (ValueError, TypeError):
+            return raw
 
-            text = soup.get_text(separator=" ", strip=True)
-
-            date_patterns = [
-                    r'\d{1,2}(?:st|nd|rd|th)?\s+\w+\s+\d{4}',  # 10th March 2026
-                    r'\w+,\s+\w+\s+\d{1,2},\s+\d{4}',          # Saturday, April 04, 2026
-                    r'\d{1,2}/\d{1,2}/\d{4}',                  # 04/04/2026
-                    ]
-
-            for pattern in date_patterns:
-                match = re.search(pattern, text)
-                if match:
-                    return match.group(0)
-
-            return None
-
-        except Exception as e:
-            print(f"⚠️ Deadline scrape failed ({tender_url}): {e}")
-            return None
-
+    # ------------------------------------------------------------------
+    # Main scrape
+    # ------------------------------------------------------------------
     def scrape(self):
-        """Scrape BDJobs tenders"""
+        """Scrape BDJobs tenders from the public JSON feed."""
         try:
-            print("🔍 Scraping BDJobs...")
+            print("🔍 Scraping BDJobs (JSON feed)...")
 
-            resp = requests.get(self.url, headers=self.headers, timeout=30)
+            # Cache-buster so GCS doesn't serve a stale copy
+            params = {"params": int(time.time() * 1000) + random.randint(0, 9999)}
+
+            # Build kwargs — impersonate only works with curl_cffi
+            kwargs = {
+                    "headers": self.headers,
+                    "params": params,
+                    "timeout": 30,
+                    }
+            if requests.__name__ == "curl_cffi.requests":
+                kwargs["impersonate"] = "chrome120"
+
+            resp = requests.get(self.TENDER_JSON_URL, **kwargs)
             resp.raise_for_status()
 
-            soup = BeautifulSoup(resp.text, "html.parser")
+            data = resp.json()
+
+            if not isinstance(data, list):
+                print(f"❌ Unexpected JSON shape: {type(data).__name__}")
+                return []
+
+            print(f"📦 Got {len(data)} companies from JSON")
 
             tenders = []
 
-            # 🔹 Use tender cards (original logic)
-            cards = soup.select("app-tender-card") or soup.select(".card") or soup.select("div[class*='tender']")
+            for company in data:
+                org_obj = company.get("CompanyName") or {}
+                org_en = (org_obj.get("En") or "").strip()
+                org_bn = (org_obj.get("Bn") or "").strip()
 
-            for i, card in enumerate(cards):
+                logo = self._fix_url(company.get("TdLogoSource") or "")
+                if not logo:
+                    logo = "https://via.placeholder.com/60x60?text=BD"
 
-                try:
-                    # Organization
-                    org_div = (
-                            card.select_one('div[title]')
-                            or card.select_one('.company-name')
-                            or card.select_one('.organization')
-                            )
+                deadline = self._normalize_deadline(company.get("Deadline"))
+                posted = self._normalize_posted(company.get("PublishedOn"))
 
-                    organization = org_div.get_text(strip=True) if org_div else f"Organization {i+1}"
+                # One company can have MULTIPLE tenders — flatten them.
+                for tender in company.get("Tenders") or []:
+                    titles = tender.get("Titles") or {}
+                    title_en = (titles.get("En") or "").strip()
+                    title_bn = (titles.get("Bn") or "").strip()
+                    link = self._fix_url((tender.get("Link") or "").strip())
 
-                    # Title + Link
-                    a_tag = card.select_one("a[href]")
-                    title = a_tag.get_text(strip=True) if a_tag else f"Tender {i+1}"
-
-                    link = urljoin(self.url, a_tag["href"]) if a_tag else "#"
-
-                    # Logo
-                    img = card.select_one("img")
-
-                    logo = None
-                    if img and img.get("src"):
-                        logo = img["src"]
-                        if logo.startswith("//"):
-                            logo = "https:" + logo
-
-                    if not logo:
-                        logo = "https://via.placeholder.com/60x60?text=BD"
-
-                    # 🔹 Scrape deadline from inner page
-                    deadline = None
-                    if link != "#":
-                        time.sleep(0.5)
-                        deadline = self.get_deadline(link)
+                    if not title_en or not link:
+                        continue
 
                     tenders.append({
                         "id": len(tenders) + 1,
-                        "organization": organization,
-                        "title": title,
+                        "organization": org_en or "Unknown",
+                        "organization_bn": org_bn,
+                        "title": title_en,
+                        "title_bn": title_bn,
                         "link": link,
                         "logo": logo,
                         "deadline": deadline,
-                        "posted": datetime.now().strftime("%Y-%m-%d"),
-                        "source": "bdjobs"
+                        "posted": posted,
+                        "source": "bdjobs",
                         })
 
-                except Exception as e:
-                    print(f"⚠️ Error parsing tender card: {e}")
-                    continue
-
             print(f"✅ Scraped {len(tenders)} tenders from BDJobs")
-
             return tenders
 
         except Exception as e:
             print(f"❌ Error scraping BDJobs: {e}")
             return []
 
+    # ------------------------------------------------------------------
+    # Kept for backward compatibility with the registry
+    # ------------------------------------------------------------------
     def get_sample_data(self):
         return []
 
@@ -128,5 +156,5 @@ if __name__ == "__main__":
     scraper = BDJobsScraper()
     results = scraper.scrape()
 
-    for r in results:
+    for r in results[:10]:
         print(r)
