@@ -12,7 +12,7 @@ import { FilterProvider, useFilters } from './contexts/FilterContext';
 import { torService } from './services/torService';
 import { memoryService } from './services/memoryService';
 
-const API_BASE_URL = 'http://localhost:5000/api';
+const API_BASE_URL = '/api';
 
 // Main App Content with filters
 function AppContent() {

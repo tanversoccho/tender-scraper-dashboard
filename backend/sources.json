@@ -1,0 +1,82 @@
+[
+  {
+    "id": "bdjobs",
+    "name": "BD Jobs",
+    "url": "https://storage.googleapis.com/bdjobs-home-static/Tender_V1.json",
+    "format": "json",
+    "linkBase": "https://bdjobs.com/h/",
+    "items": "Tenders",
+    "fields": {
+      "title": "Titles.En", "title_bn": "Titles.Bn", "link": "Link",
+      "organization": "$parent.CompanyName.En", "organization_bn": "$parent.CompanyName.Bn",
+      "logo": "$parent.TdLogoSource", "deadline": "$parent.Deadline", "posted": "$parent.PublishedOn"
+    }
+  },
+  {
+    "id": "care",
+    "name": "CARE Bangladesh",
+    "url": "https://www.carebangladesh.org/consultancy",
+    "container": "#project1, .consultancy-list, .tender-list",
+    "rows": ".col-md-3, .card, .item",
+    "fields": {
+      "title": ["p:nth-of-type(2)", "h3, h4, .title"],
+      "deadline": ["p", ".deadline, .date"],
+      "download_url": { "selector": ["a.default-btn", "a[href*='.pdf']", "a"], "attribute": "href" }
+    }
+  },
+  {
+    "id": "pksf",
+    "name": "PKSF",
+    "url": "https://pksf.org.bd/tender/",
+    "container": ".tender-table",
+    "rows": "tbody tr",
+    "fields": {
+      "ref_no": "td:nth-child(2)", "title": ["td:nth-child(3) strong", "td:nth-child(3)"],
+      "publication_date": "td:nth-child(4)", "deadline": "td:nth-child(5)",
+      "link": { "selector": "td:nth-child(6) a", "attribute": "href" }
+    }
+  },
+  {
+    "id": "bppa",
+    "name": "BPPA",
+    "url": "https://www.bppa.gov.bd/advertisement-notices/advertisement-services.html",
+    "container": "#bodyContent, .content",
+    "rows": "table tbody tr",
+    "fields": {
+      "sl_no": "td:nth-child(1)", "title": ["td:nth-child(2) a", "td:nth-child(2)"],
+      "reference_no": { "selector": "td:nth-child(2)", "line": 1 },
+      "procuring_entity": "td:nth-child(3)", "publication_date": "td:nth-child(4)",
+      "closing_date": { "selector": "td:nth-child(5)", "line": 0 },
+      "closing_time": { "selector": "td:nth-child(5)", "line": 1 },
+      "place": "td:nth-child(6)", "detail_url": { "selector": "td:nth-child(2) a", "attribute": "href" }
+    }
+  },
+  {
+    "id": "worldbank",
+    "name": "World Bank",
+    "url": "https://wbgeprocure-rfxnow.worldbank.org/rfxnow/public/advertisement/index.html",
+    "container": "table.table-condensed",
+    "rows": "tbody tr",
+    "waitForRows": true,
+    "next": "a[rel=next], .pagination li.next:not(.disabled) a, a.next:not(.disabled)",
+    "maxPages": 10,
+    "fields": {
+      "procurement_number": "td:nth-child(1)", "title": ["td:nth-child(2) a", "td:nth-child(2)"],
+      "publication_date": "td:nth-child(3)", "deadline": "td:nth-child(4)",
+      "detail_url": { "selector": "td:nth-child(2) a", "attribute": "href" }
+    }
+  },
+  {
+    "id": "undp",
+    "name": "UNDP",
+    "url": "https://procurement-notices.undp.org/",
+    "rows": "a.vacanciesTableLink",
+    "match": { "field": "country", "contains": "Bangladesh" },
+    "fields": {
+      "title": ".vacanciesTable__cell:nth-child(1)", "ref_no": ".vacanciesTable__cell:nth-child(2)",
+      "country": ".vacanciesTable__cell:nth-child(3)", "process_type": ".vacanciesTable__cell:nth-child(4)",
+      "deadline": ".vacanciesTable__cell:nth-child(5)", "posted_date": ".vacanciesTable__cell:nth-child(6)",
+      "country_code": { "attribute": "data-region" }, "detail_url": { "attribute": "href" }
+    }
+  }
+]
